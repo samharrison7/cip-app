@@ -1,6 +1,7 @@
 import polars as pl
 import streamlit as st
 import plotly.express as px
+import plotly.graph_objects as go
 
 
 # Get the path to the CIP data
@@ -17,13 +18,18 @@ set to null. You can use the following filters to further parse the dataset:""")
 
 # Global filter options
 with st.container(border=True):
-    c1, c2 = st.columns(2, vertical_alignment='center')
+    c1, c2 = st.columns([2, 1], vertical_alignment='center')
     help = """Some samples have dates that are likely incorrect, e.g. in 1999-2002.
     These are probably errors in the dataset, but you can opt to include them
     as they may still be useful for some analyses."""
     include_incorrect_dates = c1.toggle('Include samples with incorrect dates',
                                         False,
                                         help=help)
+    help = """Include samples that are flagged as "below minimum reading" in
+    the dataset."""
+    include_below_LOD = c1.toggle('Include samples below minimum reading',
+                                  False,
+                                  help=help)
     minimum_n_samples = c2.number_input('Minimum number of samples per determinand',
                                         min_value=1)
 
@@ -47,6 +53,9 @@ if not include_incorrect_dates:
 df = df.filter(
     pl.len().over('NameDeterminandName') >= minimum_n_samples
 )
+# If asked, filter out samples below the limit of detection
+if not include_below_LOD:
+    df = df.filter(pl.col('BelowMinReading') == "No")
 
 # Calculate some metrics
 n_samples = len(df)
@@ -133,18 +142,19 @@ if (not unrecognised) or (determinands == ['pH']):
         conversion = {'ng/l': 0.001, 'µg/l': 1.0, 'mg/l': 1000.0}
         df_determinands_aq = df_determinands_aq.with_columns(
             (pl.col('SampleValue') * pl.col('UnitsName')
-            .replace(conversion)
-            .cast(pl.Float64))
+             .replace(conversion)
+             .cast(pl.Float64))
             .alias('SampleValue')
         )
         units = 'µg/l'
     else:
         units = ''
-    # Get the average concentration per location
-    avg_concentration_per_location = (
+    # Get the geomean per location
+    geomean_per_location = (
         df_determinands_aq
         .group_by('SampleLocationName')
-        .agg(pl.col('SampleValue').mean().alias('AverageConcentration'))
+        .agg(pl.col('SampleValue')
+             .log().mean().exp().alias('AverageConcentration'))
     )
     # Plot the graph
     st.write('### Concentrations per location')
@@ -159,10 +169,19 @@ if (not unrecognised) or (determinands == ['pH']):
         points='outliers',
         log_y=False if determinands == ['pH'] else True
     )
+    fig.add_trace(go.Scatter(
+        x=geomean_per_location['SampleLocationName'].to_list(),
+        y=geomean_per_location['AverageConcentration'].to_list(),
+        mode='markers',
+        marker=dict(symbol='diamond', size=10, color='red'),
+        name='Geometric mean'
+    ))
+    fig.update_layout(
+        legend=dict(orientation='h', yanchor='bottom', y=1.02, xanchor='right', x=1)
+    )
     st.plotly_chart(fig, width='stretch')
 else:
     st.warning(f'Cannot convert units for '
                f'{"these determinands" if len(determinands) > 1
                   else "this determinand"}. '
                f'Units: {units}.')
-
