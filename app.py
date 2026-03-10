@@ -3,6 +3,8 @@ import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
 
+from chemical_mapping import mapping
+
 
 # Get the path to the CIP data
 data_path = st.secrets['CIP_DATA_FILE']
@@ -14,7 +16,8 @@ st.write('# CIP Database')
 st.write("""Summary statistics for the UK Water Industry Research Chemical
 Investigation Programme (CIP) dataset. The dataset has been parsed to remove
 rows with null units, except for pH measurements, where all units have been
-set to null. You can use the following filters to further parse the dataset:""")
+set to null. Chemical names have been parsed to remove duplicates. You can
+use the following filters to further parse the dataset:""")
 
 # Global filter options
 with st.container(border=True):
@@ -33,8 +36,11 @@ with st.container(border=True):
     minimum_n_samples = c2.number_input('Minimum number of samples per determinand',
                                         min_value=1)
 
-# Parsing the dataset, including removing rows with
-# null units, except pH where we convert all units to null
+# Parsing the dataset. First, mapping chemical names
+df = df.with_columns(
+    pl.col('NameDeterminandName').replace(mapping)
+)
+# Removing rows with null units, except pH where we convert all units to null
 # (because they are often incorrectly specified in the dataset)
 df = df.filter(
     (pl.col('NameDeterminandName') == 'pH') |
